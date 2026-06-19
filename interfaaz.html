@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LIR425 — Cubo Rubik Virtual MQTT</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.3.4/mqtt.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg:      #fafafa; --surface: #ffffff; --card: #f4f4f5;
+    --border:  #e4e4e7; --text: #18181b; --muted: #71717a; --muted2:#a1a1aa;
+    --accent:  #2563eb;
+    --radius:  14px; --font: 'Inter', -apple-system, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0a0a0b; --surface: #141416; --card: #1c1c1f;
+      --border: #2a2a2e; --text: #f4f4f5; --muted: #a1a1aa; --muted2:#71717a;
+      --accent: #3b82f6;
+    }
+  }
+  body { background:var(--bg); color:var(--text); font-family:var(--font); min-height:100vh; padding:2rem; }
+  .wrap { max-width:980px; margin:0 auto; }
+
+  header { display:flex; align-items:center; justify-content:space-between; margin-bottom:1.5rem; padding-bottom:1.25rem; border-bottom:1px solid var(--border); }
+  header h1 { font-size:16px; font-weight:600; color:var(--text); }
+  header p  { font-size:13px; color:var(--muted); margin-top:3px; }
+  #status-dot { width:7px; height:7px; border-radius:50%; background:var(--muted2); transition:background .3s; }
+  #status-dot.connected { background:#22c55e; }
+  #status-label { font-size:13px; color:var(--muted); }
+
+  #cfg { background:var(--card); border-radius:var(--radius); padding:1rem 1.25rem; margin-bottom:1.5rem; display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; }
+  #cfg label { font-size:12px; color:var(--muted); display:block; margin-bottom:5px; }
+  #cfg input { background:var(--surface); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:8px 11px; font-family:var(--font); font-size:13px; width:240px; }
+  #cfg button { background:var(--accent); color:#fff; border:none; border-radius:8px; padding:8px 18px; font-family:var(--font); font-size:13px; font-weight:500; cursor:pointer; transition:opacity .2s; }
+  #cfg button:hover { opacity:.88; }
+  .btn-sec { background:var(--surface) !important; color:var(--text) !important; border:1px solid var(--border) !important; }
+
+  .main-grid { display:grid; grid-template-columns:340px 1fr; gap:1.5rem; margin-bottom:1.5rem; }
+  @media (max-width:760px){ .main-grid{ grid-template-columns:1fr; } }
+
+  #cube-panel { background:var(--card); border-radius:var(--radius); padding:1.75rem; display:flex; flex-direction:column; align-items:center; }
+  .section-title { font-size:12px; color:var(--muted); letter-spacing:.02em; text-transform:uppercase; margin-bottom:1rem; align-self:flex-start; font-weight:500; }
+  #color-label { font-size:22px; font-weight:600; margin-top:1.1rem; }
+  #hex-label { font-size:13px; color:var(--muted); margin-top:3px; }
+  #rgb-label { font-size:13px; color:var(--muted); margin-top:1px; }
+  #pulse-row { display:flex; gap:7px; margin-top:10px; }
+  .pv { font-size:11px; color:var(--muted); border:1px solid var(--border); border-radius:7px; padding:4px 10px; }
+  #ts-label { font-size:11px; color:var(--muted2); margin-top:12px; text-align:center; }
+
+  .right-col { display:flex; flex-direction:column; gap:1.5rem; }
+  .panel { background:var(--card); border-radius:var(--radius); padding:1.4rem; }
+
+  .color-row { display:flex; align-items:center; gap:11px; margin-bottom:10px; }
+  .color-row:last-child { margin-bottom:0; }
+  .color-swatch { width:15px; height:15px; border-radius:4px; border:1px solid rgba(0,0,0,.08); flex-shrink:0; }
+  .color-name { font-size:13px; width:84px; flex-shrink:0; }
+  .bar-bg { flex:1; height:8px; background:var(--border); border-radius:5px; overflow:hidden; }
+  .bar-fill { height:100%; border-radius:5px; transition:width .5s ease; }
+  .color-cnt { font-size:13px; color:var(--muted); min-width:30px; text-align:right; }
+
+  .cards { display:grid; grid-template-columns:repeat(2,1fr); gap:12px; }
+  .card { background:var(--card); border-radius:var(--radius); padding:1rem 1.1rem; }
+  .card-label { font-size:12px; color:var(--muted); margin-bottom:7px; }
+  .card-val { font-size:24px; font-weight:600; }
+
+  .chart-wrap { position:relative; width:100%; height:170px; }
+
+  #log { background:var(--card); border-radius:var(--radius); padding:1.1rem 1.25rem; }
+  #logbox { height:130px; overflow-y:auto; font-size:12px; color:var(--muted); }
+  .log-entry { padding:3px 0; border-bottom:1px solid var(--border); }
+  .log-entry span { color:var(--text); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div>
+    <h1>Cubo Rubik virtual — TCS230</h1>
+    <p>LIR425 · Universidad La Salle Bajío · Programación Gráfica</p>
+  </div>
+  <div style="display:flex;align-items:center;gap:8px;">
+    <div id="status-dot"></div>
+    <span id="status-label">Desconectado</span>
+  </div>
+</header>
+
+<div id="cfg">
+  <div>
+    <label>Broker MQTT (WebSockets, puerto 9001)</label>
+    <input id="broker-ip" value="ws://172.20.10.3:9001" placeholder="ws://IP_BROKER:9001">
+  </div>
+  <div>
+    <label>Tópico</label>
+    <input id="topic-in" value="lab/lir425/color" style="width:180px">
+  </div>
+  <button onclick="connect()">Conectar</button>
+  <button onclick="resetCounts()" class="btn-sec">Resetear conteo</button>
+</div>
+
+<div class="main-grid">
+  <div id="cube-panel">
+    <div class="section-title">Cara detectada</div>
+    <svg id="cubeSvg" width="260" height="240" viewBox="0 0 260 240" role="img" aria-label="Cubo Rubik isometrico mostrando la cara actualmente detectada por el sensor"></svg>
+    <div id="color-label">—</div>
+    <div id="hex-label">#------</div>
+    <div id="rgb-label">RGB(—, —, —)</div>
+    <div id="pulse-row">
+      <span class="pv" id="pv-r">R —µs</span>
+      <span class="pv" id="pv-g">G —µs</span>
+      <span class="pv" id="pv-b">B —µs</span>
+    </div>
+    <div id="ts-label">Esperando datos del broker MQTT</div>
+  </div>
+
+  <div class="right-col">
+    <div class="panel">
+      <div class="section-title">Detecciones por color</div>
+      <div id="color-rows"></div>
+    </div>
+    <div class="cards">
+      <div class="card"><div class="card-label">Muestras totales</div><div class="card-val" id="total-samples">0</div></div>
+      <div class="card"><div class="card-label">Más frecuente</div><div class="card-val" id="most-color" style="font-size:17px">—</div></div>
+    </div>
+  </div>
+</div>
+
+<div class="panel" style="margin-bottom:1.5rem;">
+  <div class="section-title">Frecuencia por color</div>
+  <div class="chart-wrap"><canvas id="barChart" role="img" aria-label="Grafica de barras de frecuencia de deteccion por color">Frecuencia de detecciones.</canvas></div>
+</div>
+
+<div id="log">
+  <div class="section-title">Registro de eventos</div>
+  <div id="logbox"><div class="log-entry">→ Ingresa la IP de tu PC y presiona Conectar. Mosquitto debe tener el listener WebSockets activo (puerto 9001).</div></div>
+</div>
+
+</div>
+
+<script>
+const COLORS = {
+  BLANCO:   { hex:'#FFFFFF', chart:'rgba(245,245,245,0.95)' },
+  ROJO:     { hex:'#D32B2B', chart:'rgba(211,43,43,0.85)'   },
+  NARANJA:  { hex:'#F07B1D', chart:'rgba(240,123,29,0.85)'  },
+  AMARILLO: { hex:'#F4D11A', chart:'rgba(244,209,26,0.85)'  },
+  VERDE:    { hex:'#1FA04C', chart:'rgba(31,160,76,0.85)'   },
+  AZUL:     { hex:'#1759C4', chart:'rgba(23,89,196,0.85)'   },
+};
+const FACE_ORDER = ['BLANCO','ROJO','NARANJA','AMARILLO','VERDE','AZUL'];
+
+// Caras opuestas reales del cubo físico:
+//   BLANCO  <-> AMARILLO
+//   ROJO    <-> NARANJA
+//   VERDE   <-> AZUL
+const OPPOSITE = { BLANCO:'AMARILLO', AMARILLO:'BLANCO', ROJO:'NARANJA', NARANJA:'ROJO', VERDE:'AZUL', AZUL:'VERDE' };
+
+let counts = {}; FACE_ORDER.forEach(c=>counts[c]=0);
+let totalSamples = 0;
+let currentFace = null;
+
+function svgNS(tag){ return document.createElementNS('http://www.w3.org/2000/svg', tag); }
+
+function buildSticker(points, fillHex, active){
+  const p = svgNS('polygon');
+  p.setAttribute('points', points.map(pt=>pt.map(v=>v.toFixed(2)).join(',')).join(' '));
+  p.setAttribute('fill', fillHex);
+  p.setAttribute('stroke', '#161616');
+  p.setAttribute('stroke-width', active ? '2.6' : '2');
+  p.setAttribute('stroke-linejoin', 'round');
+  return p;
+}
+
+function lerp(a,b,t){ return a + (b-a)*t; }
+function lerpPt3(p1,p2,t){ return [lerp(p1[0],p2[0],t), lerp(p1[1],p2[1],t), lerp(p1[2],p2[2],t)]; }
+
+// ── Geometría real del cubo en 3D ──────────────────────────────
+// 6 caras, cada una definida por sus 4 esquinas en espacio 3D (orden: TL,TR,BR,BL)
+const FACE_DEFS = {
+  TOP:    { corners: [[-1,-1,-1],[1,-1,-1],[1,-1,1],[-1,-1,1]] },
+  BOTTOM: { corners: [[-1,1,1],[1,1,1],[1,1,-1],[-1,1,-1]] },
+  FRONT:  { corners: [[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]] },
+  BACK:   { corners: [[1,-1,-1],[-1,-1,-1],[-1,1,-1],[1,1,-1]] },
+  RIGHT:  { corners: [[1,-1,1],[1,-1,-1],[1,1,-1],[1,1,1]] },
+  LEFT:   { corners: [[-1,-1,-1],[-1,-1,1],[-1,1,1],[-1,1,-1]] },
+};
+
+// Mapeo color -> cara física del cubo (estado lógico fijo).
+// Configuración estándar de cubo Rubik resuelto: blanco arriba, verde al frente.
+let colorOfFace = { TOP:'BLANCO', BOTTOM:'AMARILLO', FRONT:'VERDE', BACK:'AZUL', RIGHT:'NARANJA', LEFT:'ROJO' };
+
+// Rotación acumulada actual de la cámara (radianes) — gira el cubo entero, no las caras.
+let curRotX = -0.5, curRotY = 0.6;
+let rotAnimFrame = null;
+
+function rotatePoint(p, rx, ry){
+  let [x,y,z] = p;
+  let y1 = y*Math.cos(rx) - z*Math.sin(rx);
+  let z1 = y*Math.sin(rx) + z*Math.cos(rx);
+  let x2 = x*Math.cos(ry) + z1*Math.sin(ry);
+  let z2 = -x*Math.sin(ry) + z1*Math.cos(ry);
+  return [x2, y1, z2];
+}
+
+function project(p, cx, cy, s){
+  const sc = 4/(4-p[2]);
+  return [cx + p[0]*s*sc, cy + p[1]*s*sc];
+}
+
+function faceNormalZ(corners, rx, ry){
+  const rotated = corners.map(c=>rotatePoint(c, rx, ry));
+  const v1 = [rotated[1][0]-rotated[0][0], rotated[1][1]-rotated[0][1], rotated[1][2]-rotated[0][2]];
+  const v2 = [rotated[3][0]-rotated[0][0], rotated[3][1]-rotated[0][1], rotated[3][2]-rotated[0][2]];
+  return v1[0]*v2[1] - v1[1]*v2[0];
+}
+
+function faceGrid3D(corners, colorHex, active, rx, ry, cx, cy, s){
+  const g = svgNS('g');
+  const [TL,TR,BR,BL] = corners;
+  for(let row=0; row<3; row++){
+    for(let col=0; col<3; col++){
+      const t0c=col/3, t1c=(col+1)/3, t0r=row/3, t1r=(row+1)/3;
+      const top0 = lerpPt3(TL,TR,t0c), top1 = lerpPt3(TL,TR,t1c);
+      const bot0 = lerpPt3(BL,BR,t0c), bot1 = lerpPt3(BL,BR,t1c);
+      const pA = lerpPt3(top0,bot0,t0r);
+      const pB = lerpPt3(top1,bot1,t0r);
+      const pC = lerpPt3(top1,bot1,t1r);
+      const pD = lerpPt3(top0,bot0,t1r);
+      const proj = [pA,pB,pC,pD].map(pt=>project(rotatePoint(pt,rx,ry), cx, cy, s));
+      g.appendChild(buildSticker(proj, colorHex, active));
+    }
+  }
+  return g;
+}
+
+function drawCube(rx, ry){
+  const svg = document.getElementById('cubeSvg');
+  svg.innerHTML = '';
+  const cx=130, cy=120, s=58;
+
+  const faces = Object.keys(FACE_DEFS).map(key=>{
+    const def = FACE_DEFS[key];
+    const nz = faceNormalZ(def.corners, rx, ry);
+    const center3d = def.corners.reduce((a,c)=>[a[0]+c[0]/4,a[1]+c[1]/4,a[2]+c[2]/4],[0,0,0]);
+    const rotCenter = rotatePoint(center3d, rx, ry);
+    return { key, def, nz, depth: rotCenter[2] };
+  }).filter(f => f.nz > 0.001);
+
+  faces.sort((a,b)=>a.depth-b.depth);
+
+  faces.forEach(f=>{
+    const colorName = colorOfFace[f.key];
+    const isActive = colorName === currentFace;
+    svg.appendChild(faceGrid3D(f.def.corners, COLORS[colorName].hex, isActive, rx, ry, cx, cy, s));
+  });
+}
+
+drawCube(curRotX, curRotY);
+
+function animateRotation(fromX, fromY, toX, toY, duration, onDone){
+  if(rotAnimFrame) cancelAnimationFrame(rotAnimFrame);
+  const start = performance.now();
+  function step(now){
+    const t = Math.min(1, (now-start)/duration);
+    const ease = t<0.5 ? 2*t*t : 1-Math.pow(-2*t+2,2)/2;
+    curRotX = lerp(fromX, toX, ease);
+    curRotY = lerp(fromY, toY, ease);
+    drawCube(curRotX, curRotY);
+    if(t < 1){
+      rotAnimFrame = requestAnimationFrame(step);
+    } else {
+      curRotX = toX; curRotY = toY;
+      rotAnimFrame = null;
+      if(onDone) onDone();
+    }
+  }
+  rotAnimFrame = requestAnimationFrame(step);
+}
+
+// Ángulo de cámara que deja cada cara física viendo de frente al usuario.
+const FACE_TARGET_ANGLES = {
+  FRONT:  { rx:-0.5, ry: 0.6 },
+  BACK:   { rx:-0.5, ry: 0.6+Math.PI },
+  RIGHT:  { rx:-0.5, ry: 0.6-Math.PI/2 },
+  LEFT:   { rx:-0.5, ry: 0.6+Math.PI/2 },
+  TOP:    { rx:-0.5-Math.PI/2, ry: 0.6 },
+  BOTTOM: { rx:-0.5+Math.PI/2, ry: 0.6 },
+};
+
+// Calcula el ángulo objetivo equivalente más cercano al ángulo actual,
+// para que la animación siempre gire por el camino más corto (nunca salta).
+function shortestAngleTarget(current, target){
+  let diff = ((target - current + Math.PI) % (2*Math.PI) + 2*Math.PI) % (2*Math.PI) - Math.PI;
+  return current + diff;
+}
+
+function rotateToFace(name){
+  if(!COLORS[name]) return;
+  currentFace = name;
+
+  // Encuentra en qué cara física (TOP/FRONT/etc.) está pintado ese color.
+  let faceKey = Object.keys(colorOfFace).find(k => colorOfFace[k] === name);
+  if(!faceKey){ drawCube(curRotX, curRotY); return; }
+
+  const base = FACE_TARGET_ANGLES[faceKey];
+  const toX = shortestAngleTarget(curRotX, base.rx);
+  const toY = shortestAngleTarget(curRotY, base.ry);
+
+  animateRotation(curRotX, curRotY, toX, toY, 650);
+}
+
+function buildColorRows(){
+  const max = Math.max(...Object.values(counts),1);
+  document.getElementById('color-rows').innerHTML = FACE_ORDER.map(name=>{
+    const c=COLORS[name], n=counts[name]||0, pct=Math.round(n/max*100);
+    return `<div class="color-row">
+      <div class="color-swatch" style="background:${c.hex}"></div>
+      <div class="color-name">${name}</div>
+      <div class="bar-bg"><div class="bar-fill" style="width:${pct}%;background:${c.hex}"></div></div>
+      <div class="color-cnt">${n}</div>
+    </div>`;
+  }).join('');
+}
+
+let barChart=null;
+function buildBarChart(){
+  barChart = new Chart(document.getElementById('barChart').getContext('2d'), {
+    type:'bar',
+    data:{
+      labels: FACE_ORDER,
+      datasets:[{
+        data: FACE_ORDER.map(c=>counts[c]||0),
+        backgroundColor: FACE_ORDER.map(c=>COLORS[c].chart),
+        borderColor: FACE_ORDER.map(c=>COLORS[c].hex==='#FFFFFF' ? '#cfcfcf' : COLORS[c].hex),
+        borderWidth:1
+      }]
+    },
+    options:{
+      responsive:true, maintainAspectRatio:false, animation:{duration:300},
+      plugins:{legend:{display:false}},
+      scales:{
+        x:{ticks:{color:'#8a8a8a',font:{size:11}},grid:{display:false}},
+        y:{beginAtZero:true,ticks:{color:'#8a8a8a',font:{size:11},precision:0},grid:{color:'rgba(128,128,128,0.12)'}}
+      }
+    }
+  });
+}
+buildColorRows();
+buildBarChart();
+
+function updateMostColor(){
+  const entries = Object.entries(counts).filter(([k,v])=>v>0);
+  const el = document.getElementById('most-color');
+  if(!entries.length){ el.textContent='—'; el.style.color=''; return; }
+  entries.sort((a,b)=>b[1]-a[1]);
+  el.textContent = entries[0][0];
+  el.style.color = COLORS[entries[0][0]].hex === '#FFFFFF' ? '' : COLORS[entries[0][0]].hex;
+}
+
+function updateAll(name){
+  if(!COLORS[name]) return;
+  counts[name] = (counts[name]||0)+1;
+  totalSamples++;
+  rotateToFace(name);
+  buildColorRows();
+  if(barChart){ barChart.data.datasets[0].data = FACE_ORDER.map(c=>counts[c]||0); barChart.update('none'); }
+  document.getElementById('total-samples').textContent = totalSamples;
+  updateMostColor();
+}
+
+function resetCounts(){
+  FACE_ORDER.forEach(c=>counts[c]=0);
+  totalSamples=0;
+  document.getElementById('total-samples').textContent='0';
+  document.getElementById('most-color').textContent='—';
+  buildColorRows();
+  if(barChart){ barChart.data.datasets[0].data = FACE_ORDER.map(()=>0); barChart.update('none'); }
+  logLine('Conteos reseteados.');
+}
+
+function logLine(msg){
+  const el=document.createElement('div'); el.className='log-entry';
+  el.innerHTML=`<span>[${new Date().toLocaleTimeString('es-MX')}]</span> ${msg}`;
+  const log=document.getElementById('logbox');
+  log.prepend(el);
+  if(log.children.length>50) log.removeChild(log.lastChild);
+}
+
+let client=null;
+function connect(){
+  if(client){ client.end(true); }
+  const brokerUrl = document.getElementById('broker-ip').value.trim();
+  const topic     = document.getElementById('topic-in').value.trim();
+  logLine(`Conectando a ${brokerUrl}...`);
+
+  client = mqtt.connect(brokerUrl, { reconnectPeriod: 3000 });
+
+  client.on('connect', () => {
+    document.getElementById('status-dot').className = 'connected';
+    document.getElementById('status-label').textContent = 'Conectado';
+    logLine(`Conexión exitosa. Suscrito a: ${topic}`);
+    client.subscribe(topic);
+  });
+  client.on('error', (err) => {
+    document.getElementById('status-dot').className = '';
+    document.getElementById('status-label').textContent = 'Error';
+    logLine(`Error MQTT: ${err.message}`);
+  });
+  client.on('close', () => {
+    document.getElementById('status-dot').className = '';
+    document.getElementById('status-label').textContent = 'Desconectado';
+    logLine('Conexión perdida con el broker.');
+  });
+  client.on('message', (top, payload) => {
+    try{
+      const d = JSON.parse(payload.toString());
+      const R = d.R ?? d.r ?? 0;
+      const G = d.G ?? d.g ?? 0;
+      const B = d.B ?? d.b ?? 0;
+      const name = (d.label ?? 'DESCONOCIDO').toUpperCase().trim();
+      const hex  = '#'+[R,G,B].map(v=>v.toString(16).padStart(2,'0').toUpperCase()).join('');
+
+      updateAll(name);
+
+      document.getElementById('color-label').textContent = name;
+      document.getElementById('hex-label').textContent = hex;
+      document.getElementById('rgb-label').textContent = `RGB(${R}, ${G}, ${B})`;
+      document.getElementById('pv-r').textContent = `R ${d.freqR ?? '—'}µs`;
+      document.getElementById('pv-g').textContent = `G ${d.freqG ?? '—'}µs`;
+      document.getElementById('pv-b').textContent = `B ${d.freqB ?? '—'}µs`;
+      const ts = d.ts ? new Date(d.ts).toLocaleTimeString('es-MX') : new Date().toLocaleTimeString('es-MX');
+      document.getElementById('ts-label').textContent = `${d.sensor ?? 'TCS230'} · ${ts} · ${top}`;
+
+      logLine(`${name} detectado — RGB(${R}, ${G}, ${B})`);
+
+    } catch(e){
+      logLine(`Error al parsear JSON: ${e.message}`);
+    }
+  });
+}
+</script>
+</body>
+</html>
